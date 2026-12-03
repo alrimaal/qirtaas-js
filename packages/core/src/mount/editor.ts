@@ -14,6 +14,8 @@ import EmbedEditorApp from "../components/EmbedEditorApp.vue";
 import { setTransport } from "../services/transport";
 import { setTrackEvent } from "../editor/runtime/analytics";
 import { createEmbedTransport } from "../services/embedTransport";
+import { createTokenManager } from "../services/tokenManager";
+import { createEmbedCollabManager } from "../collab/embedCollab";
 import {
   acquireOverlayTarget,
   releaseOverlayTarget,
@@ -36,6 +38,7 @@ interface EmbedAppExposed {
  */
 export interface EditorBootOptions extends EditorMountOptions {
   apiUrl: string;
+  collabUrl: string;
   getToken: () => Promise<string> | string;
 }
 
@@ -53,12 +56,21 @@ export function mountEditor(
   // per-instance injection, which would have to thread through the TipTap
   // extensions (QuranMushaf/ImageNode) that read the transport with no Vue
   // inject access — a deliberately out-of-scope, separate refactor.
-  setTransport(
-    createEmbedTransport({
-      apiUrl: options.apiUrl,
-      getToken: options.getToken,
-      onTokenExpired: options.onTokenExpired,
-    })
+  const tokens = createTokenManager({
+    getToken: options.getToken,
+    onTokenExpired: options.onTokenExpired,
+  });
+  const transport = createEmbedTransport({
+    apiUrl: options.apiUrl,
+    getToken: options.getToken,
+    tokens,
+  });
+  setTransport(transport);
+  // Per mount: pending local edits sync while an editor is mounted.
+  const collabManager = createEmbedCollabManager(
+    options.collabUrl,
+    transport.data,
+    tokens
   );
   setTrackEvent(options.onEvent ?? (() => {}));
 
@@ -90,6 +102,7 @@ export function mountEditor(
         autofocus: options.autofocus ?? false,
         autosaveEnabled: options.autosave?.enabled ?? true,
         autosaveDebounceMs: options.autosave?.debounceMs ?? 1500,
+        collabManager,
         onReady: options.onReady,
         onChange: options.onChange,
         onSaveStateChange: options.onSaveStateChange,
@@ -128,6 +141,7 @@ export function mountEditor(
     openCommandPalette: () => appApi.value?.openCommandPalette(),
     destroy: () => {
       app.unmount();
+      collabManager.close();
       releaseOverlayTarget();
     },
   };

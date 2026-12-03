@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, watch, provide, onMounted, nextTick } from "vue";
+import { ref, computed, watch, provide, onMounted, nextTick } from "vue";
+import * as Y from "yjs";
 import { useI18n } from "vue-i18n";
 import { useToast } from "primevue/usetoast";
 import DocumentEditor from "../editor/DocumentEditor.vue";
@@ -18,6 +19,10 @@ import {
 import { QirtaasHttpError } from "../services/fetchChannel";
 import { docIsEmpty } from "../editor/docUtils";
 import { useDocumentAutosave } from "../composables/useDocumentAutosave";
+import { useCollabDocument } from "../composables/useCollabDocument";
+import type { CollabManager } from "../collab/CollabManager";
+import { collabContent, encodeContent, setCollabContent } from "../collab/content";
+import type { Schema } from "@tiptap/pm/model";
 import type { ErrorCode, Json, SaveState } from "../mount/types";
 
 const props = withDefaults(
@@ -29,6 +34,7 @@ const props = withDefaults(
     theme?: "light" | "dark";
     autosaveEnabled?: boolean;
     autosaveDebounceMs?: number;
+    collabManager: CollabManager;
     onReady?: () => void;
     onChange?: (json: Json) => void;
     onSaveStateChange?: (state: SaveState) => void;
@@ -115,8 +121,16 @@ const autosave = useDocumentAutosave({
   persist: async (snapshot) => {
     if (!docId.value) {
       // Creation persists the snapshot itself; no follow-up PATCH needed.
-      const doc = await createDocument(snapshot);
+      const schema = editorRef.value?.editor?.schema;
+      const ydoc = schema && encodeContent(schema, snapshot);
+      const doc = await createDocument(snapshot, ydoc);
       docId.value = doc.id;
+      if (doc.collab && ydoc) {
+        created = { state: ydoc.state, schema: schema! };
+        refocus.value = !!editorRef.value?.editor?.isFocused;
+        isCollab.value = true;
+        autosave.setSuspended(true);
+      }
       props.onDocumentCreated?.(doc.id);
       return;
     }
@@ -153,6 +167,57 @@ const autosave = useDocumentAutosave({
   },
 });
 
+// Collab docs: content syncs over Yjs while editable; read-only uses REST JSON.
+const isCollab = ref(false);
+const collabName = computed(() =>
+  isCollab.value && isEditable.value && docId.value ? `doc:${docId.value}` : null
+);
+const collabDoc = useCollabDocument(collabName, {
+  manager: props.collabManager,
+  onTooLarge: () => {
+    props.onError?.("doc_too_large");
+    toast.add({
+      severity: "error",
+      summary: t("errors.documentTooLarge"),
+      life: 4000,
+    });
+  },
+});
+// The Y.Doc holds the content: synced, or seeded with the bytes we created it from.
+const collabReady = ref(false);
+// Lazy create: the bytes sent to the server, applied locally so nothing waits on sync.
+let created: { state: Uint8Array; schema: Schema } | null = null;
+// Lazy create: the editor remounts on the Y.Doc; keep the user typing.
+const refocus = ref(false);
+
+watch(collabDoc.handle, async (handle) => {
+  collabReady.value = false;
+  if (!handle) return;
+  if (created) {
+    Y.applyUpdate(handle.ydoc, created.state);
+    // Edits typed while the create was in flight.
+    setCollabContent(handle.ydoc, created.schema, content.value!);
+    created = null;
+  } else {
+    await collabDoc.whenSynced();
+    if (collabDoc.handle.value !== handle) return;
+    content.value = collabContent(handle.ydoc);
+  }
+  collabReady.value = true;
+});
+
+watch(collabDoc.state, (s) => {
+  if (isCollab.value) props.onSaveStateChange?.(s);
+});
+
+const editing = computed(
+  () =>
+    isEditable.value &&
+    !loadFailed.value &&
+    !reloadRequired.value &&
+    (!isCollab.value || collabReady.value)
+);
+
 onMounted(async () => {
   if (!props.documentId) return;
   loading.value = true;
@@ -160,6 +225,11 @@ onMounted(async () => {
   try {
     const doc = await getDocument(props.documentId);
     content.value = doc.content;
+    if (doc.collab) {
+      isCollab.value = true;
+      // Spinner until the Y.Doc has the content (see the handle watch).
+      if (isEditable.value) await collabDoc.whenSynced();
+    }
   } catch (err) {
     loadFailed.value = true;
     props.onError?.("load_failed", err);
@@ -171,7 +241,7 @@ onMounted(async () => {
   } finally {
     loading.value = false;
     contentReady.value = true;
-    autosave.setSuspended(false);
+    autosave.setSuspended(isCollab.value);
   }
   // onReady fires once the editor is actually mounted (see editorRef watch).
 });
@@ -192,12 +262,18 @@ function onViewReady() {
 function onContentUpdate(json: Json) {
   content.value = json;
   props.onChange?.(json);
-  autosave.schedule();
+  if (!isCollab.value) autosave.schedule();
+}
+
+// Collab: resolves once the server has stored the doc as it is now.
+async function save() {
+  if (!isCollab.value) return autosave.saveNow();
+  await collabDoc.handle.value?.whenStored();
 }
 
 defineExpose({
   getJSON: () => content.value,
-  save: autosave.saveNow,
+  save,
   setEditable: (editable: boolean) => {
     isEditable.value = editable;
   },
@@ -222,7 +298,7 @@ defineExpose({
       <!-- Desktop toolbar (top). Editing only; drives the editor through the
            DocumentEditor's exposed imperative API. -->
       <div
-        v-if="isEditable && !loadFailed && !reloadRequired && editorRef?.editor"
+        v-if="editing && editorRef?.editor"
         class="hidden md:block shrink-0 border-b border-border bg-bg px-3"
       >
         <EditorToolbar
@@ -248,10 +324,12 @@ defineExpose({
       <ReloadRequiredBar v-if="reloadRequired" class="shrink-0 m-3 mb-0" />
       <div class="flex-1 min-h-0 min-w-0 overflow-y-auto relative" data-editor-scroll>
         <DocumentEditor
-          v-if="isEditable && !loadFailed && !reloadRequired"
+          v-if="editing"
+          :key="collabName ?? 'json'"
           ref="editorRef"
           :model-value="content"
-          :autofocus="autofocus"
+          :collab="collabDoc.handle.value ?? undefined"
+          :autofocus="autofocus || refocus"
           :document-id="docId ?? undefined"
           @update:model-value="onContentUpdate"
           @ready="onViewReady"
@@ -266,7 +344,7 @@ defineExpose({
       </div>
       <!-- Mobile toolbar (bottom), mirroring the SPA's bottom bar. -->
       <div
-        v-if="isEditable && !loadFailed && !reloadRequired && editorRef?.editor"
+        v-if="editing && editorRef?.editor"
         class="md:hidden shrink-0 border-t border-border bg-bg px-1"
       >
         <EditorToolbar

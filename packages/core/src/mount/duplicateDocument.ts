@@ -1,15 +1,12 @@
-// Standalone document duplicate — no editor mount required. Reads a document's
-// content and creates a fresh copy, returning the new id. Used by hosts that
+// Standalone document duplicate — no editor mount required. The server copies
+// the document (bytes for collab docs), returning the new id. Used by hosts that
 // keep a stable published document while the author revises a private clone
 // (e.g. CaaS lesson documents: clone the published doc into a draft to edit).
 // Same embed-token channel the editor uses to create/update, so this is
 // symmetric with authoring (the host never proxies document CRUD).
 import { setTransport } from "../services/transport";
 import { createEmbedTransport } from "../services/embedTransport";
-import {
-  getDocument,
-  createDocument,
-} from "../services/documents";
+import { duplicateDocument as copyDocument } from "../services/documents";
 
 /**
  * Internal boot options. apiUrl + getToken are resolved by the client; hosts
@@ -39,7 +36,6 @@ export async function duplicateDocument(
       getToken: opts.getToken,
     })
   );
-  const source = await getDocument(opts.documentId);
-  const copy = await createDocument(source.content ?? undefined);
+  const copy = await copyDocument(opts.documentId);
   return { id: copy.id };
 }

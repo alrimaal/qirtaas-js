@@ -16,6 +16,7 @@ export type ErrorCode =
   | "reload_required"
   | (string & {});
 
+/** @deprecated Ignored for collab documents, which sync as you type. */
 export interface AutosaveOptions {
   /** Default true. When false, the host drives persistence via save(). */
   enabled?: boolean;
@@ -56,7 +57,8 @@ export interface EditorInstance {
   /**
    * Force an immediate save of any pending changes, awaiting an in-flight save
    * first. Rejects if the save fails (e.g. offline); the failure is also
-   * reported via onSaveStateChange('error').
+   * reported via onSaveStateChange('error'). Collab documents: resolves once
+   * the server has stored the current content.
    */
   save(): Promise<void>;
   /** Toggle read-only/editable live. */

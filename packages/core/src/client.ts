@@ -26,10 +26,13 @@ import type {
 } from "./mount/types";
 
 const DEFAULT_API_URL = "https://api.qirtaas.io";
+const DEFAULT_COLLAB_URL = "wss://collab.qirtaas.io";
 
 export interface QirtaasClientOptions {
   /** Qirtaas API base URL. Default: https://api.qirtaas.io */
   apiUrl?: string;
+  /** Qirtaas collab (live editing) URL. Default: wss://collab.qirtaas.io */
+  collabUrl?: string;
   /**
    * Returns a short-lived embed token, shared by the editor and the mount-less
    * ops (listDocuments, deleteDocument, duplicateDocument; called on init,
@@ -72,6 +75,7 @@ export interface QirtaasClient {
 
 export function createQirtaasClient(config: QirtaasClientOptions = {}): QirtaasClient {
   const apiUrl = config.apiUrl ?? DEFAULT_API_URL;
+  const collabUrl = config.collabUrl ?? DEFAULT_COLLAB_URL;
 
   // The editor and delete need the embed token; resolve it lazily with a clear
   // error so a renderer-only client can still be created without a getToken.
@@ -89,6 +93,7 @@ export function createQirtaasClient(config: QirtaasClientOptions = {}): QirtaasC
       mountEditor(el, {
         ...options,
         apiUrl,
+        collabUrl,
         getToken: requireToken("mountEditor"),
       }),
     mountRenderer: (el, options) => mountRenderer(el, { ...options, apiUrl }),

@@ -294,14 +294,19 @@ export class CollabManager {
     return (await this.localDbNames()).some((dbName) => !clean.has(dbName));
   }
 
-  /** On logout: stops syncing, closes the socket and deletes local copies once closed. */
-  async reset() {
-    const dbNames = await this.localDbNames();
+  /** Stops syncing and closes the socket. Local copies stay. */
+  close() {
     if (this.syncTimer) clearInterval(this.syncTimer);
     this.syncTimer = null;
     this.userId = null;
     this.socket?.destroy();
     this.socket = null;
+  }
+
+  /** On logout: closes, then deletes local copies once closed. */
+  async reset() {
+    const dbNames = await this.localDbNames();
+    this.close();
     for (const dbName of dbNames) {
       void lock(idbLock(dbName), "exclusive").then((unlock) =>
         clearDocument(dbName).finally(() => unlock?.())
@@ -315,6 +320,8 @@ export class CollabManager {
     const dbNames = await this.localDbNames();
     let error: unknown = null;
     for (const dbName of dbNames) {
+      // Closed mid-pass: opening a doc now would reopen the socket.
+      if (!this.syncTimer) break;
       const name = dbName.slice(prefix.length);
       try {
         await this.syncDoc(name, dbName);

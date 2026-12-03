@@ -23,6 +23,7 @@ import type {
 
 export interface QirtaasEditorProps {
   apiUrl?: string;
+  collabUrl?: string;
   documentId?: string;
   initialContent?: Json | null;
   getToken: NonNullable<QirtaasClientOptions["getToken"]>;
@@ -63,7 +64,11 @@ export const QirtaasEditor = forwardRef<QirtaasEditorHandle, QirtaasEditorProps>
     useEffect(() => {
       if (!host.current) return;
       const p = latest.current;
-      const client = createQirtaasClient({ apiUrl: p.apiUrl, getToken: p.getToken });
+      const client = createQirtaasClient({
+        apiUrl: p.apiUrl,
+        collabUrl: p.collabUrl,
+        getToken: p.getToken,
+      });
       const inst = client.mountEditor(host.current, {
         documentId: p.documentId,
         initialContent: p.initialContent ?? null,

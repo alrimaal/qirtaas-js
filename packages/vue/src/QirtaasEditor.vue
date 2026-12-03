@@ -7,6 +7,7 @@ import { ref, onMounted, onBeforeUnmount, watch } from "vue";
 import { createQirtaasClient } from "@qirtaas/core";
 import type {
   EditorInstance,
+  EditorMountOptions,
   QirtaasClientOptions,
   Json,
   Locale,
@@ -17,6 +18,7 @@ import type {
 
 const props = defineProps<{
   apiUrl?: string;
+  collabUrl?: string;
   documentId?: string;
   initialContent?: Json | null;
   getToken: NonNullable<QirtaasClientOptions["getToken"]>;
@@ -42,7 +44,11 @@ let instance: EditorInstance | null = null;
 
 onMounted(() => {
   if (!host.value) return;
-  const client = createQirtaasClient({ apiUrl: props.apiUrl, getToken: props.getToken });
+  const client = createQirtaasClient({
+    apiUrl: props.apiUrl,
+    collabUrl: props.collabUrl,
+    getToken: props.getToken,
+  });
   instance = client.mountEditor(host.value, {
     documentId: props.documentId,
     initialContent: props.initialContent ?? null,
