@@ -1,5 +1,11 @@
 # @qirtaas/core
 
+## 1.0.0
+
+### Major Changes
+
+- 461b896: Supports collaborative editing using Hocuspocus. It also supports offline editing and automatic merging using localstorage.
+
 ## 0.10.1
 
 ### Patch Changes
